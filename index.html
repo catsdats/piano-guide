@@ -38,6 +38,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #panel input[type=file]{width:100%;font:inherit;min-height:44px}
 #panel h2{font-size:18px;margin:0}#panel p{margin:0;font-size:14px;color:var(--sub)}
 #tracks{display:grid;gap:8px}
+#pbox{display:grid;gap:8px}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
+#panel .row{flex-wrap:wrap}
 @media(max-width:420px){button,select{padding:0 9px}.seg button{font-size:15px}}
 @media(max-height:480px) and (min-width:640px){
  body{display:grid;grid-template:auto 1fr auto/minmax(0,1fr) auto}
@@ -68,7 +70,10 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
   <label for="snd"><span>音を鳴らす</span><input id="snd" type="checkbox" checked></label>
   <label for="loop"><span>同じ小節をくり返す（曲の速さ）</span><input id="loop" type="checkbox"></label>
   <label for="names"><span>音の名前</span><select id="names"><option value="do">ドレミ</option><option value="abc">CDE</option><option value="">なし</option></select></label>
-  <h2>自分の曲を入れる</h2>
+  <h2>曲をほかの端末や独立版へ移す</h2>
+  <div class="row"><button id="copy">この曲をコピー</button><button id="paste">曲を貼り付け</button></div>
+  <div id="pbox" hidden><p id="ptext"></p><textarea id="parea" rows="4" aria-label="曲のデータ" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><button id="padd">この内容で追加</button></div>
+  <h2>MIDIファイルを入れる</h2>
   <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" aria-label="MIDIファイル">
   <p>MIDIファイル（.mid）を選ぶと、曲の一覧に加わります。このスマホ・iPadのブラウザの中だけに保存されます。</p>
   <div id="tracks"></div>
@@ -127,6 +132,14 @@ function readMidi(buf,name){
  tempo.sort((a,b)=>a[0]-b[0]);sig.sort((a,b)=>a[0]-b[0]);
  if(!tempo.length||tempo[0][0]>0)tempo.unshift([0,120]);if(!sig.length||sig[0][0]>0)sig.unshift([0,4]);
  return{id:'m'+Date.now(),name:name.replace(/\.midi?$/i,''),tempo,sig,tracks}}
+/* ---- 曲を文字にして移す ---- */
+function songToText(s){const n=notesOf(s),e=h=>n.filter(x=>x.h===h).map(x=>[x.p,+x.b.toFixed(3),+x.d.toFixed(3)].join(',')).join(' ');
+ const b=new TextEncoder().encode(JSON.stringify({name:s.name,tempo:s.tempo.map(([t,x])=>[t,+x.toFixed(2)]),sig:s.sig,R:e('R'),L:e('L')}));let o='';for(const c of b)o+=String.fromCharCode(c);return'PIANO1:'+btoa(o)+':END'}
+function textToSong(t){const m=t.replace(/\s+/g,'').match(/PIANO1:([A-Za-z0-9+/=]+):END/);if(!m)throw Error('曲のデータではないか、途中で切れています');
+ const j=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]),c=>c.charCodeAt(0)))),num=(a,k)=>a.map(x=>{const q=x.map(Number);if(q.length!==k||q.some(v=>!Number.isFinite(v)||v<0))throw Error('曲のデータがこわれています');return q});
+ const T=[['右手','R'],['左手','L']].map(([name,as])=>({name,as,prog:0,n:num(String(j[as]||'').split(' ').filter(Boolean).map(x=>x.split(',')),3)})).filter(x=>x.n.length);
+ const tempo=num(j.tempo,2),sig=num(j.sig,2);if(!T.length||!tempo.length||!sig.length||tempo.some(x=>!x[1])||sig.some(x=>!(x[1]>=.25)))throw Error('曲のデータがこわれています');
+ return{id:'m'+Date.now(),name:String(j.name).slice(0,80),tempo,sig,tracks:T}}
 const notesOf=s=>s.notes||s.tracks.flatMap(t=>t.as?t.n.map(([p,b,d])=>({p,b,d,h:t.as==='split'?(p>=60?'R':'L'):t.as})):[]);
 
 /* ---- 状態 ---- */
@@ -314,7 +327,15 @@ $('prev').onclick=()=>turn(-1);$('next').onclick=()=>turn(1);
 $('seek').oninput=e=>{goBar(e.target.value-1);startAt=pos};
 for(const [id,h] of[['hl','L'],['hr','R']])$(id).onclick=()=>{const o=h==='L'?'R':'L';hands[h]=!hands[h];if(!hands.L&&!hands.R)hands[o]=true;$('hl').setAttribute('aria-pressed',hands.L);$('hr').setAttribute('aria-pressed',hands.R);const was=play,p=pos;pick();if(was){pos=p;notes.forEach((n,i)=>n.b<=p&&fired.add(i))}};
 cv.onclick=e=>{if(!$('panel').hidden)return;if(mode==='S')turn(e.offsetX>W/2?1:-1)};
-addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const k={ArrowRight:1,PageDown:1,ArrowLeft:-1,PageUp:-1}[e.key];if(k){e.preventDefault();turn(k)}});
+addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;const k={ArrowRight:1,PageDown:1,ArrowLeft:-1,PageUp:-1}[e.key];if(k){e.preventDefault();turn(k)}});
+const box=(text,val,add)=>{$('pbox').hidden=false;$('ptext').textContent=text;$('parea').value=val;$('padd').hidden=!add;$('parea').readOnly=!add};
+$('copy').onclick=async()=>{const t=songToText(song);try{await navigator.clipboard.writeText(t);box('コピーしました：'+song.name+'。移したい先の画面で「曲を貼り付け」を押してください。','',false);$('parea').hidden=true}
+ catch{$('parea').hidden=false;box('自動でコピーできませんでした。下の文字を長押しして「すべてを選択」→「コピー」を押してください。',t,false);$('parea').focus();$('parea').setSelectionRange(0,t.length)}};
+const addText=t=>{const s=textToSong(t);stopAll();micOff();mine=mine.filter(x=>x.name!==s.name);mine.push(s);const ok=store.set('songs',mine);load(s.id);listSongs();$('parea').hidden=false;$('parea').value='';$('pbox').hidden=true;panel(false);say(s.name+(ok?'を追加しました':'を追加しました（保存はできないため、閉じると消えます）'))};
+$('paste').onclick=async()=>{$('parea').hidden=false;let t='';try{t=await navigator.clipboard.readText()}catch{}
+ if(t)try{return addText(t)}catch(e){box(e.message+'。もう一度コピーして、下の枠に貼り付けてください。','',true);return}
+ box('下の枠を長押しして「ペースト」を押し、「この内容で追加」を押してください。','',true);$('parea').focus()};
+$('padd').onclick=()=>{try{addText($('parea').value)}catch(e){$('ptext').textContent=e.message+'。もう一度コピーし直してください。'}};
 const panel=o=>{$('panel').hidden=!o;$('gear').setAttribute('aria-expanded',o)};
 $('gear').onclick=()=>panel($('panel').hidden);$('close').onclick=()=>panel(false);
 $('rate').oninput=e=>{rate=e.target.value/100;store.set('rate',rate);label()};
