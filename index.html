@@ -38,7 +38,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #panel input[type=file]{width:100%;font:inherit;min-height:44px}
 #panel h2{font-size:18px;margin:0}#panel p{margin:0;font-size:14px;color:var(--sub)}
 #tracks{display:grid;gap:8px}
-#pbox{display:grid;gap:8px}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
+#pbox{display:grid;gap:8px}#olink{color:var(--lt);min-height:44px;display:flex;align-items:center}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
 #panel .row{flex-wrap:wrap}
 @media(max-width:420px){button,select{padding:0 9px}.seg button{font-size:15px}}
 @media(max-height:480px) and (min-width:640px){
@@ -135,7 +135,14 @@ function readMidi(buf,name){
 /* ---- 曲を文字にして移す ---- */
 function songToText(s){const n=notesOf(s),e=h=>n.filter(x=>x.h===h).map(x=>[x.p,+x.b.toFixed(3),+x.d.toFixed(3)].join(',')).join(' ');
  const b=new TextEncoder().encode(JSON.stringify({name:s.name,tempo:s.tempo.map(([t,x])=>[t,+x.toFixed(2)]),sig:s.sig,R:e('R'),L:e('L')}));let o='';for(const c of b)o+=String.fromCharCode(c);return'PIANO1:'+btoa(o)+':END'}
-function textToSong(t){const m=t.replace(/\s+/g,'').match(/PIANO1:([A-Za-z0-9+/=]+):END/);if(!m)throw Error('曲のデータではないか、途中で切れています');
+/* 短い形（PIANO2）。圧縮は少し時間がかかるので、設定を開いたときに先に作っておく */
+let packed={};
+async function pack(){const x=song,plain=songToText(x);packed={id:x.id,text:plain};
+ try{const b=Uint8Array.from(atob(plain.slice(7,-4)),c=>c.charCodeAt(0)),z=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());let o='';for(const c of z)o+=String.fromCharCode(c);
+  const t=btoa(o).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');if(song===x){packed={id:x.id,text:'PIANO2:'+t+':END'};if($('olink'))$('olink').href='https://catsdats.github.io/piano-guide/#song='+t}}catch{}}
+async function textToSong(t){let c=t.replace(/\s+/g,'');const z=c.match(/PIANO2:([\w-]+):END/);
+ if(z)try{const b=Uint8Array.from(atob(z[1].replace(/-/g,'+').replace(/_/g,'/')),q=>q.charCodeAt(0)),u=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());let o='';for(const q of u)o+=String.fromCharCode(q);c='PIANO1:'+btoa(o)+':END'}catch{throw Error('曲のデータがこわれています')}
+ const m=c.match(/PIANO1:([A-Za-z0-9+/=]+):END/);if(!m)throw Error('曲のデータではないか、途中で切れています');
  const j=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]),c=>c.charCodeAt(0)))),num=(a,k)=>a.map(x=>{const q=x.map(Number);if(q.length!==k||q.some(v=>!Number.isFinite(v)||v<0))throw Error('曲のデータがこわれています');return q});
  const T=[['右手','R'],['左手','L']].map(([name,as])=>({name,as,prog:0,n:num(String(j[as]||'').split(' ').filter(Boolean).map(x=>x.split(',')),3)})).filter(x=>x.n.length);
  const tempo=num(j.tempo,2),sig=num(j.sig,2);if(!T.length||!tempo.length||!sig.length||tempo.some(x=>!x[1])||sig.some(x=>!(x[1]>=.25)))throw Error('曲のデータがこわれています');
@@ -143,7 +150,7 @@ function textToSong(t){const m=t.replace(/\s+/g,'').match(/PIANO1:([A-Za-z0-9+/=
 const notesOf=s=>s.notes||s.tracks.flatMap(t=>t.as?t.n.map(([p,b,d])=>({p,b,d,h:t.as==='split'?(p>=60?'R':'L'):t.as})):[]);
 
 /* ---- 状態 ---- */
-let song,all,notes,steps,bars,lo,hi,mode=store.get('mode','A'),hands={L:true,R:true},pos=0,bar=0,cur=0,play=false,demo=false,rate=1,flip=0,flipDir=1,done=false,fired=new Set,press=new Map,mic=null;
+let song,all,notes,steps,bars,lo,hi,mode=store.get('mode','A'),hands={L:true,R:true},pos=0,bar=0,cur=0,play=false,demo=false,rate=1,flip=0,flipDir=1,done=false,press=new Map,mic=null;
 const EPS=.06,READY='「マイクで聞く」を押して弾くと、自動でめくれます';
 const bpmAt=b=>{let r=song.tempo[0][1];for(const [t,x] of song.tempo)if(t<=b+1e-6)r=x;return r};
 function load(id,keep){
@@ -154,13 +161,13 @@ function load(id,keep){
  while(![0,5].includes(lo%12))lo--;while(![4,11].includes(hi%12))hi++;
  while(hi-lo<23){hi++;while(![4,11].includes(hi%12))hi++}
  if(!keep){pos=0;bar=0}bar=Math.min(bar,bars.length-1);
- $('seek').max=bars.length;pick();showTracks();store.set('song2',song.id)}
+ $('seek').max=bars.length;pick();showTracks();if(!$('panel').hidden)pack();store.set('song2',song.id)}
 function pick(){notes=all.filter(n=>hands[n.h]);steps=[];
  for(const n of notes){const s=steps.at(-1);if(s&&n.b-s.b<EPS)s.n.push(n);else steps.push({b:n.b,n:[n],bar:barOf(n.b)})}
  goBar(bar,true)}
 const barOf=b=>{let i=bars.findIndex(x=>b<x.b+x.l-EPS);return i<0?bars.length-1:i};
 function goBar(i,quiet){i=Math.max(0,Math.min(bars.length-1,i));if(!quiet&&i!==bar&&!still){flip=1;flipDir=i>bar?1:-1}
- bar=i;pos=bars[i].b;const f=steps.findIndex(s=>s.bar>=i);cur=f<0?steps.length:f;done=false;fired.clear();demo=false;ear.reset();label()}
+ bar=i;pos=bars[i].b;const f=steps.findIndex(s=>s.bar>=i);cur=f<0?steps.length:f;done=false;demo=false;ear.reset();label()}
 const listening=()=>!!mic;
 function say(t){if($('msg').textContent!==t)$('msg').textContent=t}
 function label(){
@@ -176,10 +183,11 @@ let ac;
 function audio(){ac??=new (window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume().catch(()=>{});session(mic?'play-and-record':'playback');return ac}
 /* iPhoneでは、再生専用（playback）のままマイクを頼むと断られる。頼む前に必ず録音もできる種類へ変える */
 function session(t){try{if(navigator.audioSession)navigator.audioSession.type=t}catch{}}
-function tone(p,sec,vol=.16){if(!$('snd').checked||mic||!ac)return;const t=ac.currentTime,f=440*2**((p-69)/12),g=ac.createGain();g.connect(ac.destination);
+const live=new Set;
+function hush(){const t=ac?.currentTime;for(const g of live){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,.02)}live.clear()}
+function tone(p,sec,vol=.16,at=0){if(!$('snd').checked||mic||!ac||ac.state!=='running')return;const t=Math.max(at,ac.currentTime),f=440*2**((p-69)/12),g=ac.createGain();g.connect(ac.destination);live.add(g);
  const L=Math.max(.15,sec);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.006);g.gain.exponentialRampToValueAtTime(vol*.3,t+.35);g.gain.setTargetAtTime(0,t+L,.07);
- [[1,.7],[2,.22],[3,.08]].forEach(([h,a])=>{const o=ac.createOscillator(),q=ac.createGain();q.gain.value=a;o.frequency.value=f*h;o.connect(q).connect(g);o.start(t);o.stop(t+L+.5)})}
-let clickAt=null;
+ [[1,.7],[2,.22],[3,.08]].forEach(([h,a],i)=>{const o=ac.createOscillator(),q=ac.createGain();q.gain.value=a;o.frequency.value=f*h;o.connect(q).connect(g);o.start(t);o.stop(t+L+.5);if(!i)o.onended=()=>live.delete(g)})}
 let lock;async function awake(on){try{if(on)lock??=await navigator.wakeLock.request('screen');else{await lock?.release();lock=null}}catch{lock=null}}
 
 /* ---- 追いかけ：聞こえた音の立ち上がりを、譜面のどこまで弾いたかの候補すべてと比べる ---- */
@@ -238,7 +246,7 @@ async function micOn(){
  catch(e){session('playback');if(mic){const m=mic;mic=null;m.getTracks().forEach(t=>t.stop())}say(({NotFoundError:'マイクが見つかりません',NotAllowedError:'マイクが許可されていません。許可した直後なら、もう一度押してください',NotReadableError:'ほかのアプリがマイクを使っています'}[e.name]||'マイクを始められませんでした')+`（${e.name}${e.name==='NotAllowedError'?'':'：'+String(e.message).slice(0,80)}）`)}
  label()}
 function micOff(){if(!mic)return;const m=mic;mic=null;m.getTracks().forEach(t=>{t.onended=null;t.stop()});ear.src.disconnect();clearInterval(ear.iv);awake(false);if(ac)audio();say('');label()}
-function stopAll(){play=false;demo=false;awake(false);press.clear()}
+function stopAll(){play=false;demo=false;clk=null;hush();awake(false);press.clear()}
 
 /* ---- 描画 ---- */
 const cv=$('cv'),g=cv.getContext('2d');let W=0,H=0,C={};
@@ -293,27 +301,39 @@ function draw(now){
  /* 帯が鍵盤に当たった瞬間の光。連打でも1回ごとに光る。短くして、次の音を隠さない */
  if(!still)for(const k in act){const p=+k,q=age[p]/.26;if(q>=1)continue;const x=kx(p)+2,w=kw(p)-4,T=Math.min(R*.16,54);
   g.globalAlpha=1-q;const v=g.createLinearGradient(0,R-T,0,R),c=lit(act[p]);v.addColorStop(0,c.replace('rgb(','rgba(').replace(')',',0)'));v.addColorStop(1,c);g.fillStyle=v;g.fillRect(x,R-T,w,T);g.fillStyle='#fff';g.fillRect(x,R-6,w,11);g.globalAlpha=1}
- if(play&&pos<startAt){const c=Math.ceil(startAt-pos);g.fillStyle=C.ink;g.globalAlpha=.85;g.font=`700 ${Math.min(120,R*.5)}px "Zen Kaku Gothic New",sans-serif`;g.fillText(c,W/2,R*.62);g.globalAlpha=1}
+ if(play&&clk&&performance.now()/1000>=clk.t&&pos<startAt-1e-6){const c=Math.ceil(startAt-pos);g.fillStyle=C.ink;g.globalAlpha=.85;g.font=`700 ${Math.min(120,R*.5)}px "Zen Kaku Gothic New",sans-serif`;g.fillText(c,W/2,R*.62);g.globalAlpha=1}
 }
 
 /* ---- 進行 ---- */
-let startAt=0,t0=performance.now();
-function begin(isDemo){audio();fired.clear();press.clear();startAt=bars[bar].b;pos=isDemo?startAt:startAt-Math.min(bars[bar].l,4);clickAt=null;demo=isDemo;play=!isDemo;say('');awake(true);label()}
+/* 数字・クリック・曲・帯の動きは、すべて同じ時計（clk）から計算する。
+   clk: 時刻 t（performance秒）に拍 b にいる。音は少し先まで、音声側の時計で正確に予約する。 */
+let startAt=0,t0=performance.now(),clk=null,run=0;
+const AHEAD=.2;
+const secs=(a,b)=>{if(b<=a)return b-a?-secs(b,a):0;let t=0,x=a;const T=song.tempo;while(x<b-1e-9){const n=T.find(q=>q[0]>x+1e-9&&q[0]>startAt+1e-9),e=Math.min(b,n?n[0]:1/0);t+=(e-x)*60/bpmAt(Math.max(x,startAt))/rate;x=e}return t};
+const beatAt=t=>{let left=t-clk.t,x=clk.b;if(left<=0)return x;for(;;){const n=song.tempo.find(q=>q[0]>x+1e-9&&q[0]>startAt+1e-9),v=bpmAt(Math.max(x,startAt))/60*rate,w=n?(n[0]-x)/v:1/0;if(left<=w)return x+left*v;left-=w;x=n[0]}};
+function anchor(b,delay=0){hush();const p=performance.now()/1000+delay;clk={t:p,b,next:b,off:ac?ac.currentTime-performance.now()/1000:0};pos=b}
+async function begin(isDemo){stopAll();const me=++run;audio();press.clear();startAt=bars[bar].b;const l=bars[bar].l,n=l===3?3:4;pos=isDemo?startAt:startAt-n;demo=isDemo;play=!isDemo;say('');awake(true);label();
+ /* 音の準備が終わってから数え始める（iPhoneでは起きるまで時間がかかる） */
+ if(ac.state!=='running'&&$('snd').checked)await Promise.race([ac.resume().catch(()=>{}),new Promise(z=>setTimeout(z,900))]);
+ if(me!==run||!(play||demo))return;anchor(pos,.15)}
+function schedule(now){const B=bars[bar],loop=$('loop').checked&&play,one=loop||demo,end=B.b+B.l,L=ac?.state==='running'?ac.currentTime-now:clk.off;if(Math.abs(L-clk.off)>.04)clk.off=L;
+ const at=b=>clk.t+secs(clk.b,b)+clk.off,to=beatAt(now+AHEAD),from=clk.next;if(to<=from)return;
+ for(let b=Math.ceil(from-1e-6);b<startAt-1e-6&&b<to;b++)if((startAt-b)%1<1e-6)tone(96,.05,.13,at(b));
+ if(startAt%1)for(let k=4;k>0;k--){const b=startAt-k;if(b>=from-1e-9&&b<to)tone(96,.05,.13,at(b))}
+ const put=(a,z,d)=>{for(const n of notes){if(n.b>=z)break;if(n.b>=a-1e-9&&n.b>=startAt-EPS)tone(n.p,secs(n.b,n.b+n.d),.16,at(n.b+d))}};
+ if(!one)put(from,to,0);else{put(from,Math.min(to,end-EPS),0);if(loop&&to>end){const w=clk.t+secs(clk.b,end)+clk.off,a=Math.max(from,end)-B.l,z=to-B.l;for(const n of notes){if(n.b>=z)break;if(n.b>=a-1e-9&&n.b>=B.b-EPS)tone(n.p,secs(n.b,n.b+n.d),.16,w+secs(B.b,n.b))}}}
+ clk.next=to}
 function frame(now){const dt=Math.min(.1,(now-t0)/1000);t0=now;if(flip>0)flip=Math.max(0,flip-dt*4.5);
- if(play||demo){
-  pos+=dt*bpmAt(Math.max(pos,startAt))/60*rate;const B=bars[bar],sec=60/bpmAt(pos)/rate;
-  if(pos<startAt){const c=Math.floor(pos-startAt+1e-6);if(c!==clickAt){clickAt=c;tone(96,.05,.07)}}
-  if($('loop').checked&&play&&pos>=B.b+B.l){pos-=B.l;fired.clear();startAt=B.b}
-  const cut=demo||$('loop').checked?B.b+B.l-EPS:1/0;
-  for(let i=0;i<notes.length;i++){const n=notes[i];if(n.b>pos)break;if(n.b>=startAt-EPS&&n.b<cut&&!fired.has(i)){fired.add(i);if(pos-n.b<.5)tone(n.p,n.d*sec)}}
-  if(demo&&pos>=B.b+B.l){demo=false;pos=B.b;awake(false);label()}
-  if(play&&pos>=B.b+B.l){if(bar+1<bars.length){bar++;const f=steps.findIndex(s=>s.bar>=bar);cur=f<0?steps.length:f;label()}else{stopAll();goBar(0,true)}}
+ if((play||demo)&&clk){const T=performance.now()/1000;schedule(T);pos=beatAt(T);let B=bars[bar];
+  if($('loop').checked&&play&&pos>=B.b+B.l){const e=B.b+B.l;clk={...clk,t:clk.t+secs(clk.b,e),b:B.b,next:clk.next-B.l};startAt=B.b;pos=beatAt(T)}
+  if(demo&&pos>=B.b+B.l){demo=false;clk=null;pos=B.b;awake(false);label()}
+  while(play&&pos>=(B=bars[bar]).b+B.l){if(bar+1<bars.length){bar++;const f=steps.findIndex(s=>s.bar>=bar);cur=f<0?steps.length:f;label()}else{stopAll();goBar(0,true)}}
  }else if(mode==='S'){const s=steps[cur];if(s&&s.bar===bar){const to=mic?s.b:bars[bar].b;pos=still?to:pos+(to-pos)*Math.min(1,dt*14)}}
  draw(now);requestAnimationFrame(frame)}
 
 /* ---- 操作 ---- */
 function setMode(m){stopAll();micOff();mode=m;store.set('mode',m);goBar(bar,true);say(m==='S'?READY:'')}
-function turn(k){if(play){const nb=Math.max(0,Math.min(bars.length-1,bar+k));goBar(nb);startAt=pos}else goBar(bar+k)}
+function turn(k){if(play){const nb=Math.max(0,Math.min(bars.length-1,bar+k));goBar(nb);startAt=pos;anchor(pos,.05)}else goBar(bar+k)}
 function listSongs(){const s=$('song');s.replaceChildren(...[...built,...mine].map(x=>new Option(x.name,x.id)));s.value=song.id}
 function showTracks(){const T=$('tracks');T.replaceChildren();if(!song.tracks)return;const h=document.createElement('p');h.textContent='パートごとの担当';T.append(h);
  song.tracks.forEach((t,i)=>{const l=document.createElement('label'),s=document.createElement('span'),q=document.createElement('select');s.textContent=(t.name||'パート'+(i+1))+`（${t.n.length}音）`;
@@ -324,26 +344,34 @@ $('mA').onclick=()=>setMode('A');$('mS').onclick=()=>setMode('S');
 $('go').onclick=()=>{if(mode==='A'){if(play){stopAll();goBar(bar,true)}else begin(false)}else mic?micOff():micOn()};
 $('demo').onclick=()=>{if(demo){goBar(bar,true);awake(false)}else{micOff();goBar(bar,true);begin(true)}};
 $('prev').onclick=()=>turn(-1);$('next').onclick=()=>turn(1);
-$('seek').oninput=e=>{goBar(e.target.value-1);startAt=pos};
-for(const [id,h] of[['hl','L'],['hr','R']])$(id).onclick=()=>{const o=h==='L'?'R':'L';hands[h]=!hands[h];if(!hands.L&&!hands.R)hands[o]=true;$('hl').setAttribute('aria-pressed',hands.L);$('hr').setAttribute('aria-pressed',hands.R);const was=play,p=pos;pick();if(was){pos=p;notes.forEach((n,i)=>n.b<=p&&fired.add(i))}};
+$('seek').oninput=e=>{goBar(e.target.value-1);if(play){startAt=pos;anchor(pos,.05)}};
+for(const [id,h] of[['hl','L'],['hr','R']])$(id).onclick=()=>{const o=h==='L'?'R':'L';hands[h]=!hands[h];if(!hands.L&&!hands.R)hands[o]=true;$('hl').setAttribute('aria-pressed',hands.L);$('hr').setAttribute('aria-pressed',hands.R);const was=play,p=pos;pick();if(was)anchor(p)};
 cv.onclick=e=>{if(!$('panel').hidden)return;if(mode==='S')turn(e.offsetX>W/2?1:-1)};
 addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;const k={ArrowRight:1,PageDown:1,ArrowLeft:-1,PageUp:-1}[e.key];if(k){e.preventDefault();turn(k)}});
 const box=(text,val,add)=>{$('pbox').hidden=false;$('ptext').textContent=text;$('parea').value=val;$('padd').hidden=!add;$('parea').readOnly=!add};
-$('copy').onclick=async()=>{const t=songToText(song);try{await navigator.clipboard.writeText(t);box('コピーしました：'+song.name+'。移したい先の画面で「曲を貼り付け」を押してください。','',false);$('parea').hidden=true}
- catch{$('parea').hidden=false;box('自動でコピーできませんでした。下の文字を長押しして「すべてを選択」→「コピー」を押してください。',t,false);$('parea').focus();$('parea').setSelectionRange(0,t.length)}};
-const addText=t=>{const s=textToSong(t);stopAll();micOff();mine=mine.filter(x=>x.name!==s.name);mine.push(s);const ok=store.set('songs',mine);load(s.id);listSongs();$('parea').hidden=false;$('parea').value='';$('pbox').hidden=true;panel(false);say(s.name+(ok?'を追加しました':'を追加しました（保存はできないため、閉じると消えます）'))};
+/* 埋め込みの中では navigator.clipboard が断られることがある。押した操作の中で、まず昔からの方法でコピーする */
+function copyNow(t){const a=document.createElement('textarea');a.value=t;a.readOnly=true;a.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;opacity:.01;font-size:16px;user-select:text;-webkit-user-select:text';$('panel').append(a);
+ let set=false;const h=e=>{e.clipboardData.setData('text/plain',t);e.preventDefault();set=true};document.addEventListener('copy',h,true);let ok=false;
+ try{a.focus({preventScroll:true});a.select();a.setSelectionRange(0,t.length);ok=document.execCommand('copy')}catch{}
+ document.removeEventListener('copy',h,true);a.remove();$('copy').focus({preventScroll:true});return ok&&set}
+$('copy').onclick=()=>{const t=packed.id===song.id?packed.text:songToText(song),good=()=>{box('コピーしました：'+song.name+'。移したい先の画面で「曲を貼り付け」を押してください。','',false);$('parea').hidden=true},
+ bad=()=>{$('parea').hidden=false;box('自動でコピーできませんでした。下の枠を1回タップすると全部選ばれるので、「コピー」を押してください。',t,false)};
+ if(copyNow(t))return good();try{navigator.clipboard.writeText(t).then(good,bad)}catch{bad()}};
+$('parea').onclick=()=>{const a=$('parea');if(a.readOnly)setTimeout(()=>{a.focus();a.setSelectionRange(0,a.value.length)},0)};
+const addText=async t=>{const s=await textToSong(t);stopAll();micOff();mine=mine.filter(x=>x.name!==s.name);mine.push(s);const ok=store.set('songs',mine);load(s.id);listSongs();$('parea').hidden=false;$('parea').value='';$('pbox').hidden=true;panel(false);say(s.name+(ok?'を追加しました':'を追加しました（保存はできないため、閉じると消えます）'))};
 $('paste').onclick=async()=>{$('parea').hidden=false;let t='';try{t=await navigator.clipboard.readText()}catch{}
- if(t)try{return addText(t)}catch(e){box(e.message+'。もう一度コピーして、下の枠に貼り付けてください。','',true);return}
+ if(t)try{return await addText(t)}catch(e){box(e.message+'。もう一度コピーして、下の枠に貼り付けてください。','',true);return}
  box('下の枠を長押しして「ペースト」を押し、「この内容で追加」を押してください。','',true);$('parea').focus()};
-$('padd').onclick=()=>{try{addText($('parea').value)}catch(e){$('ptext').textContent=e.message+'。もう一度コピーし直してください。'}};
-const panel=o=>{$('panel').hidden=!o;$('gear').setAttribute('aria-expanded',o)};
+$('padd').onclick=async()=>{try{await addText($('parea').value)}catch(e){$('ptext').textContent=e.message+'。もう一度コピーし直してください。'}};
+const panel=o=>{if(o)pack();$('panel').hidden=!o;$('gear').setAttribute('aria-expanded',o)};
 $('gear').onclick=()=>panel($('panel').hidden);$('close').onclick=()=>panel(false);
-$('rate').oninput=e=>{rate=e.target.value/100;store.set('rate',rate);label()};
+$('rate').oninput=e=>{const p=pos;rate=e.target.value/100;if(clk)anchor(p);store.set('rate',rate);label()};
 $('names').onchange=e=>store.set('names',e.target.value);$('snd').onchange=e=>store.set('snd',e.target.checked);
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const s=readMidi(await f.arrayBuffer(),f.name);stopAll();micOff();mine.push(s);const ok=store.set('songs',mine);load(s.id);listSongs();say(ok?'曲を追加しました':'追加しました（保存はできないため、閉じると消えます）')}catch(x){say('読み込めませんでした：'+(x instanceof RangeError?'ファイルがこわれています':x.message))}e.target.value=''};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(play||demo){stopAll();goBar(bar,true)}micOff()}});
 function boot(d){d=d||{};rate=store.get('rate',1);$('rate').value=rate*100;$('names').value=store.get('names','do');$('snd').checked=store.get('snd',true);
  load(d.song||store.get('song2','minuet'));if(d.bar)goBar(d.bar,true);listSongs();say(mode==='S'?READY:'');
+ const q=location.hash.match(/^#song=([\w-]+)$/);if(q){try{history.replaceState(null,'',location.pathname)}catch{}addText('PIANO2:'+q[1]+':END').catch(e=>say(e.message))}
  document.fonts?.ready.then(colors);size();requestAnimationFrame(frame)}
 boot();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.storage?.persist?.().catch(()=>{});
