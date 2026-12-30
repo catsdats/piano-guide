@@ -163,7 +163,7 @@ function load(id,keep){
  if(!keep){pos=0;bar=0}bar=Math.min(bar,bars.length-1);
  $('seek').max=bars.length;pick();showTracks();if(!$('panel').hidden)pack();store.set('song2',song.id)}
 function pick(){notes=all.filter(n=>hands[n.h]);steps=[];
- for(const n of notes){const s=steps.at(-1);if(s&&n.b-s.b<EPS)s.n.push(n);else steps.push({b:n.b,n:[n],bar:barOf(n.b)})}
+ for(const n of notes){const s=steps.at(-1);if(s&&n.b-s.b<.2)s.n.push(n)/* 細かいトレモロはまとめて1段にする */;else steps.push({b:n.b,n:[n],bar:barOf(n.b)})}
  goBar(bar,true)}
 const barOf=b=>{let i=bars.findIndex(x=>b<x.b+x.l-EPS);return i<0?bars.length-1:i};
 function goBar(i,quiet){i=Math.max(0,Math.min(bars.length-1,i));if(!quiet&&i!==bar&&!still){flip=1;flipDir=i>bar?1:-1}
