@@ -2,7 +2,8 @@
 <html lang="ja"><head><meta charset="utf-8">
 <title>ピアノ練習ガイド</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<script>/* 曲入りリンクで開いたときは入れない。入れると、ホーム画面のアイコンが曲なしのURLで作られる */if(!location.hash.startsWith("#song=")){const l=document.createElement("link");l.rel="manifest";l.href="manifest.webmanifest";document.head.append(l)}</script>
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ピアノ練習"><meta name="robots" content="noindex">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#17130f);--bar:light-dark(#efebe6,#241e19);--ink:light-dark(#1b1714,#f6f1ea);--sub:light-dark(#645a51,#b8ada1);--line:light-dark(#ddd6ce,#3b332c);--r:#16883a;--l:#1769c9;--rb:#45e583;--lb:#5cb8ff;--rt:light-dark(#0f6b2c,#6fd48c);--lt:light-dark(#1259ab,#7db5f7)}
@@ -38,7 +39,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #panel input[type=file]{width:100%;font:inherit;min-height:44px}
 #panel h2{font-size:18px;margin:0}#panel p{margin:0;font-size:14px;color:var(--sub)}
 #tracks{display:grid;gap:8px}
-#pbox{display:grid;gap:8px}#olink{color:var(--lt);min-height:44px;display:flex;align-items:center}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
+#pbox{display:grid;gap:8px}#home{position:absolute;z-index:3;left:12px;right:12px;top:12px;max-width:440px;margin:auto;padding:14px 16px;border-radius:14px;background:var(--bar);border:1px solid var(--line);font-size:15px;line-height:1.6;max-height:calc(100% - 24px);overflow:auto}#home[hidden]{display:none}#home p{margin:0 0 8px}#olink{color:var(--lt);min-height:44px;display:flex;align-items:center}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
 #panel .row{flex-wrap:wrap}
 @media(max-width:420px){button,select{padding:0 9px}.seg button{font-size:15px}}
 @media(max-height:480px) and (min-width:640px){
@@ -64,6 +65,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
 </div>
 <div id="stage"><canvas id="cv" role="img" aria-label="鍵盤と、この小節で弾く音"></canvas>
  <div id="info"><span id="count"></span><span id="msg" role="status"></span></div>
+ <div id="home" hidden><p><b>曲が入りました。</b>このままSafariの共有ボタンから「ホーム画面に追加」を押すと、次からはアイコンを押すだけで、この曲が入った状態で開きます。</p><p>「Webアプリとして開く」が出たら、オンのままにしてください。「ホーム画面に追加」がないときは、このページをSafariで開き直してください。</p><button id="homex">閉じる</button></div>
  <div id="panel" hidden>
   <div class="row"><h2>設定</h2><button id="close">閉じる</button></div>
   <div><label for="rate"><span>速さ</span><span id="rateT"></span></label><input id="rate" type="range" min="30" max="130" step="5" value="100"></div>
@@ -133,7 +135,10 @@ function readMidi(buf,name){
  if(!tempo.length||tempo[0][0]>0)tempo.unshift([0,120]);if(!sig.length||sig[0][0]>0)sig.unshift([0,4]);
  return{id:'m'+Date.now(),name:name.replace(/\.midi?$/i,''),tempo,sig,tracks}}
 /* ---- 曲を文字にして移す ---- */
-function songToText(s){const n=notesOf(s),e=h=>n.filter(x=>x.h===h).map(x=>[x.p,+x.b.toFixed(3),+x.d.toFixed(3)].join(',')).join(' ');
+/* 拍が1/48の目にのる曲は、差分の列にして短くする。のらない曲は元の書き方のまま */
+function songToText(s){const n=notesOf(s),fit=n.every(x=>Math.abs(x.b*48-Math.round(x.b*48))<.05);
+ const e=h=>{const m=n.filter(x=>x.h===h);if(!fit)return m.map(x=>[x.p,+x.b.toFixed(3),+x.d.toFixed(3)].join(',')).join(' ');
+  let t=0,q=0;const o=[[],[],[]];for(const x of m.map(x=>[Math.round(x.b*48),x.p,Math.max(1,Math.round(x.d*48))]).sort((a,b)=>a[0]-b[0]||a[1]-b[1])){o[0].push(x[0]-t);o[1].push(x[1]-q);o[2].push(x[2]);t=x[0];q=x[1]}return o};
  const b=new TextEncoder().encode(JSON.stringify({name:s.name,tempo:s.tempo.map(([t,x])=>[t,+x.toFixed(2)]),sig:s.sig,R:e('R'),L:e('L')}));let o='';for(const c of b)o+=String.fromCharCode(c);return'PIANO1:'+btoa(o)+':END'}
 /* 短い形（PIANO2）。圧縮は少し時間がかかるので、設定を開いたときに先に作っておく */
 let packed={};
@@ -144,7 +149,8 @@ async function textToSong(t){let c=t.replace(/\s+/g,'');const z=c.match(/PIANO2:
  if(z)try{const b=Uint8Array.from(atob(z[1].replace(/-/g,'+').replace(/_/g,'/')),q=>q.charCodeAt(0)),u=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());let o='';for(const q of u)o+=String.fromCharCode(q);c='PIANO1:'+btoa(o)+':END'}catch{throw Error('曲のデータがこわれています')}
  const m=c.match(/PIANO1:([A-Za-z0-9+/=]+):END/);if(!m)throw Error('曲のデータではないか、途中で切れています');
  const j=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]),c=>c.charCodeAt(0)))),num=(a,k)=>a.map(x=>{const q=x.map(Number);if(q.length!==k||q.some(v=>!Number.isFinite(v)||v<0))throw Error('曲のデータがこわれています');return q});
- const T=[['右手','R'],['左手','L']].map(([name,as])=>({name,as,prog:0,n:num(String(j[as]||'').split(' ').filter(Boolean).map(x=>x.split(',')),3)})).filter(x=>x.n.length);
+ const un=a=>{let t=0,q=0;if(a.length!==3||a.some(x=>!Array.isArray(x)||x.length!==a[0].length))throw Error('曲のデータがこわれています');return a[0].map((x,i)=>[q+=a[1][i],+((t+=x)/48).toFixed(4),a[2][i]/48])};
+ const T=[['右手','R'],['左手','L']].map(([name,as])=>({name,as,prog:0,n:num(Array.isArray(j[as])?un(j[as]):String(j[as]||'').split(' ').filter(Boolean).map(x=>x.split(',')),3)})).filter(x=>x.n.length);
  const tempo=num(j.tempo,2),sig=num(j.sig,2);if(!T.length||!tempo.length||!sig.length||tempo.some(x=>!x[1])||sig.some(x=>!(x[1]>=.25)))throw Error('曲のデータがこわれています');
  return{id:'m'+Date.now(),name:String(j.name).slice(0,80),tempo,sig,tracks:T}}
 const notesOf=s=>s.notes||s.tracks.flatMap(t=>t.as?t.n.map(([p,b,d])=>({p,b,d,h:t.as==='split'?(p>=60?'R':'L'):t.as})):[]);
@@ -358,7 +364,9 @@ $('copy').onclick=()=>{const t=packed.id===song.id?packed.text:songToText(song),
  bad=()=>{$('parea').hidden=false;box('自動でコピーできませんでした。下の枠を1回タップすると全部選ばれるので、「コピー」を押してください。',t,false)};
  if(copyNow(t))return good();try{navigator.clipboard.writeText(t).then(good,bad)}catch{bad()}};
 $('parea').onclick=()=>{const a=$('parea');if(a.readOnly)setTimeout(()=>{a.focus();a.setSelectionRange(0,a.value.length)},0)};
-const addText=async t=>{const s=await textToSong(t);stopAll();micOff();mine=mine.filter(x=>x.name!==s.name);mine.push(s);const ok=store.set('songs',mine);load(s.id);listSongs();$('parea').hidden=false;$('parea').value='';$('pbox').hidden=true;panel(false);say(s.name+(ok?'を追加しました':'を追加しました（保存はできないため、閉じると消えます）'))};
+/* 同じ曲がもう入っていれば、設定を変えずにそれを開く */
+const addText=async t=>{let s=await textToSong(t);const w=songToText(s),had=mine.find(x=>x.name===s.name&&songToText(x)===w);stopAll();micOff();
+ if(had)s=had;else{mine=mine.filter(x=>x.name!==s.name);mine.push(s)}const ok=store.set('songs',mine);load(s.id);listSongs();$('parea').hidden=false;$('parea').value='';$('pbox').hidden=true;panel(false);say(s.name+(ok?had?'は、もう入っています':'を追加しました':'を追加しました（保存はできないため、閉じると消えます）'));return ok};
 $('paste').onclick=async()=>{$('parea').hidden=false;let t='';try{t=await navigator.clipboard.readText()}catch{}
  if(t)try{return await addText(t)}catch(e){box(e.message+'。もう一度コピーして、下の枠に貼り付けてください。','',true);return}
  box('下の枠を長押しして「ペースト」を押し、「この内容で追加」を押してください。','',true);$('parea').focus()};
@@ -369,9 +377,12 @@ $('rate').oninput=e=>{const p=pos;rate=e.target.value/100;if(clk)anchor(p);store
 $('names').onchange=e=>store.set('names',e.target.value);$('snd').onchange=e=>store.set('snd',e.target.checked);
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const s=readMidi(await f.arrayBuffer(),f.name);stopAll();micOff();mine.push(s);const ok=store.set('songs',mine);load(s.id);listSongs();say(ok?'曲を追加しました':'追加しました（保存はできないため、閉じると消えます）')}catch(x){say('読み込めませんでした：'+(x instanceof RangeError?'ファイルがこわれています':x.message))}e.target.value=''};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(play||demo){stopAll();goBar(bar,true)}micOff()}});
+$('homex').onclick=()=>{$('home').hidden=true};addEventListener('hashchange',()=>{if(location.hash.startsWith('#song='))location.reload()});
 function boot(d){d=d||{};rate=store.get('rate',1);$('rate').value=rate*100;$('names').value=store.get('names','do');$('snd').checked=store.get('snd',true);
  load(d.song||store.get('song2','minuet'));if(d.bar)goBar(d.bar,true);listSongs();say(mode==='S'?READY:'');
- const q=location.hash.match(/^#song=([\w-]+)$/);if(q){try{history.replaceState(null,'',location.pathname)}catch{}addText('PIANO2:'+q[1]+':END').catch(e=>say(e.message))}
+ const q=location.hash.match(/^#song=([\w-]+)$/);/* #song= は消さない。iPhone・iPadの「ホーム画面に追加」は今のURLを覚えるので、アイコンにも曲が入る */
+ const app=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+ if(q&&!(app&&store.get('in','')===q[1]))addText('PIANO2:'+q[1]+':END').then(ok=>{if(ok)store.set('in',q[1]);if(!app&&navigator.standalone===false)$('home').hidden=false},e=>say(e.message));
  document.fonts?.ready.then(colors);size();requestAnimationFrame(frame)}
 boot();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.storage?.persist?.().catch(()=>{});
