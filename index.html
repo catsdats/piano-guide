@@ -80,6 +80,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
   <p>MIDIファイル（.mid）を選ぶと、曲の一覧に加わります。このスマホ・iPadのブラウザの中だけに保存されます。</p>
   <div id="tracks"></div>
   <p>「自分の速さ」では、マイクがなくても画面の右側をタップすると次の小節、左側で前の小節へ移ります。矢印キーを送る譜めくりペダルにも対応しています。</p>
+  <p>ピアノの音：<a href="https://archive.org/details/SalamanderGrandPianoV3" target="_blank" rel="noopener" style="color:inherit">Salamander Grand Piano V3</a>（Alexander Holm、<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 3.0</a>）を短く切って使っています。</p>
  </div>
 </div>
 <input id="seek" type="range" min="1" max="16" value="1" aria-label="小節の位置">
@@ -161,13 +162,15 @@ const EPS=.06,READY='「マイクで聞く」を押して弾くと、自動で�
 const bpmAt=b=>{let r=song.tempo[0][1];for(const [t,x] of song.tempo)if(t<=b+1e-6)r=x;return r};
 function load(id,keep){
  song=[...built,...mine].find(s=>s.id===id)||built[0];all=notesOf(song).sort((a,b)=>a.b-b.b||a.p-b.p);
+ /* 右手のいちばん上の音（メロディー）を少し大きく鳴らす */
+ for(const n of all)n.v=n.h==='R'&&!all.some(m=>m.h==='R'&&m.p>n.p&&Math.abs(m.b-n.b)<.05)?1:.7;
  const end=Math.max(1,...all.map(n=>n.b+EPS));bars=[];let b=0;
  while(b<end-EPS/2||!bars.length){let l=song.sig[0][1];for(const [t,x] of song.sig)if(t<=b+EPS)l=x;bars.push({b,l});b+=l}
  lo=Math.min(60,...all.map(n=>n.p));hi=Math.max(60,...all.map(n=>n.p));
  while(![0,5].includes(lo%12))lo--;while(![4,11].includes(hi%12))hi++;
  while(hi-lo<23){hi++;while(![4,11].includes(hi%12))hi++}
  if(!keep){pos=0;bar=0}bar=Math.min(bar,bars.length-1);
- $('seek').max=bars.length;pick();showTracks();if(!$('panel').hidden)pack();store.set('song2',song.id)}
+ $('seek').max=bars.length;pick();prep().catch(()=>{});showTracks();if(!$('panel').hidden)pack();store.set('song2',song.id)}
 function pick(){notes=all.filter(n=>hands[n.h]);steps=[];
  for(const n of notes){const s=steps.at(-1);if(s&&n.b-s.b<.2)s.n.push(n)/* 細かいトレモロはまとめて1段にする */;else steps.push({b:n.b,n:[n],bar:barOf(n.b)})}
  goBar(bar,true)}
@@ -191,9 +194,24 @@ function audio(){ac??=new (window.AudioContext||window.webkitAudioContext)();if(
 function session(t){try{if(navigator.audioSession)navigator.audioSession.type=t}catch{}}
 const live=new Set;
 function hush(){const t=ac?.currentTime;for(const g of live){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,.02)}live.clear()}
-function tone(p,sec,vol=.16,at=0){if(!$('snd').checked||mic||!ac||ac.state!=='running')return;const t=Math.max(at,ac.currentTime),f=440*2**((p-69)/12),g=ac.createGain();g.connect(ac.destination);live.add(g);
- const L=Math.max(.15,sec);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.006);g.gain.exponentialRampToValueAtTime(vol*.3,t+.35);g.gain.setTargetAtTime(0,t+L,.07);
- [[1,.7],[2,.22],[3,.08]].forEach(([h,a],i)=>{const o=ac.createOscillator(),q=ac.createGain();q.gain.value=a;o.frequency.value=f*h;o.connect(q).connect(g);o.start(t);o.stop(t+L+.5);if(!i)o.onended=()=>live.delete(g)})}
+/* 本物のグランドピアノの録音（piano-1.js）を鳴らす。3半音ごとの録音を、近い高さへ少しだけずらして使う */
+const smp=new Map;let bus,clickB;
+const near=p=>Object.keys(window.PIANO).reduce((a,k)=>Math.abs(k-p)<Math.abs(a-p)?+k:a,60);
+const packLoad=new Promise(z=>{const e=document.createElement('script');e.src='piano-1.js';e.onload=()=>z(!!window.PIANO);e.onerror=()=>z(false);document.head.append(e)});
+/* 曲で使う音だけ先に準備しておく */
+async function prep(){if(!await packLoad)return false;const D=new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(2,1,44100);
+ await Promise.all([...new Set(all.map(n=>near(n.p)))].map(k=>{if(!smp.has(k)){const o={};smp.set(k,o);o.p=new Promise((z,x)=>D.decodeAudioData(Uint8Array.from(atob(window.PIANO[k]),c=>c.charCodeAt(0)).buffer,z,x)).then(b=>{b.key=k;o.b=b},()=>smp.delete(k))}return smp.get(k)?.p}));
+ return all.every(n=>smp.get(near(n.p))?.b)}
+function out(){if(bus?.context===ac)return bus;bus=ac.createGain();const c=ac.createDynamicsCompressor();c.threshold.value=-9;c.knee.value=8;c.ratio.value=5;c.attack.value=.003;c.release.value=.2;bus.connect(c).connect(ac.destination);return bus}
+const canPlay=()=>$('snd').checked&&!mic&&ac&&ac.state==='running';
+function tone(p,sec,vol=1,at=0){if(!canPlay())return;const t=Math.max(at,ac.currentTime),L=Math.max(.12,sec),g=ac.createGain(),b=window.PIANO&&smp.get(near(p))?.b;g.connect(out());live.add(g);
+ if(b){const o=ac.createBufferSource();o.buffer=b;o.playbackRate.value=2**((p-b.key)/12);g.gain.setValueAtTime(vol*.8,t);g.gain.setTargetAtTime(0,t+L,.11);o.connect(g);o.start(t);o.stop(t+L+.8);o.onended=()=>{live.delete(g);g.disconnect()};return}
+ /* 録音が読み込めないときの代わりの音 */
+ const o=ac.createOscillator();o.type='triangle';o.frequency.value=440*2**((p-69)/12);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*.15,t+.006);g.gain.exponentialRampToValueAtTime(vol*.04,t+.4);g.gain.setTargetAtTime(0,t+L,.07);o.connect(g);o.start(t);o.stop(t+L+.5);o.onended=()=>{live.delete(g);g.disconnect()}}
+/* カウント：木をたたくような、0.04秒で消える短い音。最初の1つだけ少し高い */
+function click(at,first){if(!canPlay())return;if(!clickB||clickB.sampleRate!==ac.sampleRate){const R=ac.sampleRate,n=Math.round(R*.04);clickB=ac.createBuffer(1,n,R);const d=clickB.getChannelData(0);
+  for(let i=0;i<n;i++){const t=i/R;d[i]=(Math.sin(6.2832*1150*t)*Math.exp(-t/.007)+.35*Math.sin(6.2832*2900*t)*Math.exp(-t/.0025))*Math.min(1,t/.0004)*Math.min(1,(n-1-i)/(R*.004))}}
+ const o=ac.createBufferSource(),g=ac.createGain();o.buffer=clickB;o.playbackRate.value=first?1.35:1;g.gain.value=first?.3:.26;o.connect(g).connect(out());live.add(g);o.onended=()=>{live.delete(g);g.disconnect()};o.start(Math.max(at,ac.currentTime))}
 let lock;async function awake(on){try{if(on)lock??=await navigator.wakeLock.request('screen');else{await lock?.release();lock=null}}catch{lock=null}}
 
 /* ---- 追いかけ：聞こえた音の立ち上がりを、譜面のどこまで弾いたかの候補すべてと比べる ---- */
@@ -313,21 +331,22 @@ function draw(now){
 /* ---- 進行 ---- */
 /* 数字・クリック・曲・帯の動きは、すべて同じ時計（clk）から計算する。
    clk: 時刻 t（performance秒）に拍 b にいる。音は少し先まで、音声側の時計で正確に予約する。 */
-let startAt=0,t0=performance.now(),clk=null,run=0;
+let startAt=0,cnt0=0,t0=performance.now(),clk=null,run=0;
 const AHEAD=.2;
 const secs=(a,b)=>{if(b<=a)return b-a?-secs(b,a):0;let t=0,x=a;const T=song.tempo;while(x<b-1e-9){const n=T.find(q=>q[0]>x+1e-9&&q[0]>startAt+1e-9),e=Math.min(b,n?n[0]:1/0);t+=(e-x)*60/bpmAt(Math.max(x,startAt))/rate;x=e}return t};
 const beatAt=t=>{let left=t-clk.t,x=clk.b;if(left<=0)return x;for(;;){const n=song.tempo.find(q=>q[0]>x+1e-9&&q[0]>startAt+1e-9),v=bpmAt(Math.max(x,startAt))/60*rate,w=n?(n[0]-x)/v:1/0;if(left<=w)return x+left*v;left-=w;x=n[0]}};
 function anchor(b,delay=0){hush();const p=performance.now()/1000+delay;clk={t:p,b,next:b,off:ac?ac.currentTime-performance.now()/1000:0};pos=b}
-async function begin(isDemo){stopAll();const me=++run;audio();press.clear();startAt=bars[bar].b;const l=bars[bar].l,n=l===3?3:4;pos=isDemo?startAt:startAt-n;demo=isDemo;play=!isDemo;say('');awake(true);label();
+async function begin(isDemo){stopAll();const me=++run;audio();press.clear();startAt=bars[bar].b;const l=bars[bar].l,n=l===3?3:4;pos=isDemo?startAt:startAt-n;cnt0=pos;demo=isDemo;play=!isDemo;say('');awake(true);label();
  /* 音の準備が終わってから数え始める（iPhoneでは起きるまで時間がかかる） */
  if(ac.state!=='running'&&$('snd').checked)await Promise.race([ac.resume().catch(()=>{}),new Promise(z=>setTimeout(z,900))]);
+ if($('snd').checked){const w=setTimeout(()=>{if(me===run)say('ピアノの音を読み込んでいます')},300),ok=await Promise.race([prep().catch(()=>false),new Promise(z=>setTimeout(z,8000))]);clearTimeout(w);if(me===run&&(play||demo))say(ok?'':'ピアノの音を読み込めないため、簡単な音で鳴らします')}
  if(me!==run||!(play||demo))return;anchor(pos,.15)}
 function schedule(now){const B=bars[bar],loop=$('loop').checked&&play,one=loop||demo,end=B.b+B.l,L=ac?.state==='running'?ac.currentTime-now:clk.off;if(Math.abs(L-clk.off)>.04)clk.off=L;
  const at=b=>clk.t+secs(clk.b,b)+clk.off,to=beatAt(now+AHEAD),from=clk.next;if(to<=from)return;
- for(let b=Math.ceil(from-1e-6);b<startAt-1e-6&&b<to;b++)if((startAt-b)%1<1e-6)tone(96,.05,.13,at(b));
- if(startAt%1)for(let k=4;k>0;k--){const b=startAt-k;if(b>=from-1e-9&&b<to)tone(96,.05,.13,at(b))}
- const put=(a,z,d)=>{for(const n of notes){if(n.b>=z)break;if(n.b>=a-1e-9&&n.b>=startAt-EPS)tone(n.p,secs(n.b,n.b+n.d),.16,at(n.b+d))}};
- if(!one)put(from,to,0);else{put(from,Math.min(to,end-EPS),0);if(loop&&to>end){const w=clk.t+secs(clk.b,end)+clk.off,a=Math.max(from,end)-B.l,z=to-B.l;for(const n of notes){if(n.b>=z)break;if(n.b>=a-1e-9&&n.b>=B.b-EPS)tone(n.p,secs(n.b,n.b+n.d),.16,w+secs(B.b,n.b))}}}
+ for(let b=Math.ceil(from-1e-6);b<startAt-1e-6&&b<to;b++)if((startAt-b)%1<1e-6)click(at(b),Math.abs(b-cnt0)<1e-6);
+ if(startAt%1)for(let k=4;k>0;k--){const b=startAt-k;if(b>=from-1e-9&&b<to)click(at(b),k===4)}
+ const put=(a,z,d)=>{for(const n of notes){if(n.b>=z)break;if(n.b>=a-1e-9&&n.b>=startAt-EPS)tone(n.p,secs(n.b,n.b+n.d),n.v,at(n.b+d))}};
+ if(!one)put(from,to,0);else{put(from,Math.min(to,end-EPS),0);if(loop&&to>end){const w=clk.t+secs(clk.b,end)+clk.off,a=Math.max(from,end)-B.l,z=to-B.l;for(const n of notes){if(n.b>=z)break;if(n.b>=a-1e-9&&n.b>=B.b-EPS)tone(n.p,secs(n.b,n.b+n.d),n.v,w+secs(B.b,n.b))}}}
  clk.next=to}
 function frame(now){const dt=Math.min(.1,(now-t0)/1000);t0=now;if(flip>0)flip=Math.max(0,flip-dt*4.5);
  if((play||demo)&&clk){const T=performance.now()/1000;schedule(T);pos=beatAt(T);let B=bars[bar];
