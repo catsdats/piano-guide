@@ -1,4 +1,4 @@
-const C='pg-7',F=['./','index.html','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'],P='piano-1',S='piano-1.js'; /* 音は大きいので別に取っておき、更新のたびに読み直さない */
+const C='pg-8',F=['./','index.html','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'],P='piano-1',S='piano-1.js'; /* 音は大きいので別に取っておき、更新のたびに読み直さない */
 addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F)).then(()=>caches.open(P).then(async c=>{if(!await c.match(S))await c.add(S)}).catch(()=>{})).then(()=>skipWaiting())));
 addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('pg-')&&x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim())));
 addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;

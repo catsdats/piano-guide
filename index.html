@@ -39,7 +39,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #panel input[type=file]{width:100%;font:inherit;min-height:44px}
 #panel h2{font-size:18px;margin:0}#panel p{margin:0;font-size:14px;color:var(--sub)}
 #tracks{display:grid;gap:8px}
-#pbox{display:grid;gap:8px}#home{position:absolute;z-index:3;left:12px;right:12px;top:12px;max-width:440px;margin:auto;padding:14px 16px;border-radius:14px;background:var(--bar);border:1px solid var(--line);font-size:15px;line-height:1.6;max-height:calc(100% - 24px);overflow:auto}#home[hidden]{display:none}#home p{margin:0 0 8px}#olink{color:var(--lt);min-height:44px;display:flex;align-items:center}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
+#info #lvl{position:absolute;left:0;top:36px;width:96px;height:10px;padding:0;border-radius:5px;background:var(--line);overflow:hidden}#info #lvl[hidden]{display:none}#lvl i{display:block;height:100%;width:0;background:var(--r)}#pbox{display:grid;gap:8px}#home{position:absolute;z-index:3;left:12px;right:12px;top:12px;max-width:440px;margin:auto;padding:14px 16px;border-radius:14px;background:var(--bar);border:1px solid var(--line);font-size:15px;line-height:1.6;max-height:calc(100% - 24px);overflow:auto}#home[hidden]{display:none}#home p{margin:0 0 8px}#olink{color:var(--lt);min-height:44px;display:flex;align-items:center}#parea{width:100%;font:16px monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;user-select:text;-webkit-user-select:text}
 #panel .row{flex-wrap:wrap}
 @media(max-width:420px){button,select{padding:0 9px}.seg button{font-size:15px}}
 @media(max-height:480px) and (min-width:640px){
@@ -64,7 +64,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
  <button id="demo">見本</button>
 </div>
 <div id="stage"><canvas id="cv" role="img" aria-label="鍵盤と、この小節で弾く音"></canvas>
- <div id="info"><span id="count"></span><span id="msg" role="status"></span></div>
+ <div id="info"><span id="count"></span><span id="msg" role="status"></span><span id="lvl" hidden role="img" aria-label="マイクに入っている音の大きさ"><i></i></span></div>
  <div id="home" hidden><p><b>曲が入りました。</b>このままSafariの共有ボタンから「ホーム画面に追加」を押すと、次からはアイコンを押すだけで、この曲が入った状態で開きます。</p><p>「Webアプリとして開く」が出たら、オンのままにしてください。「ホーム画面に追加」がないときは、このページをSafariで開き直してください。</p><button id="homex">閉じる</button></div>
  <div id="panel" hidden>
   <div class="row"><h2>設定</h2><button id="close">閉じる</button></div>
@@ -227,7 +227,8 @@ class Follower{
   this.hist.push(P);if(this.hist.length>P0.lag+1)this.hist.shift();if(++this.warm<P0.lag+6)return this.at;
   const Q=this.hist[0],F=new Float32Array(M);let tot=0;for(let k=0;k<M;k++){const d=P[k]-Q[k]-P0.th;F[k]=d>0?Math.min(d,1.5):0;tot+=F[k]}
   const stay=-P0.u*Math.min(tot,8),ent=new Float64Array(K+1);
-  const gain=i=>{const s=steps[i-1],m=this.mask[i-1];let hit=0,x=0;for(const n of s.p){const k=n-this.LO;if(k>=0&&k<M)hit+=Math.min(1,F[k])}for(let k=0;k<M;k++)if(m[k]<0)x+=F[k];return P0.g*hit/s.p.length-P0.u*Math.min(x,8)};
+  /* 低い音は半音どうしが重なって見えるので、はっきり分かれる倍音で聞き分ける */
+  const gain=i=>{const s=steps[i-1],m=this.mask[i-1];let hit=0,x=0;for(const n of s.p){const k=n-this.LO;if(k>=0&&k<M)hit+=n<P0.low&&k+19<M?Math.min(1,P0.lw*F[k]+(1-P0.lw)*Math.max(F[k+12],F[k+19])):Math.min(1,F[k])}for(let k=0;k<M;k++)if(m[k]<0)x+=F[k];return P0.g*hit/s.p.length-P0.u*Math.min(x,8)};
   const nS=new Float64Array(K+1),nA=new Int16Array(K+1),nT=new Float64Array(K+1),nR=new Float64Array(K+1);
   let bi=0;for(let i=1;i<=K;i++)if(S[i]>S[bi])bi=i;
   nS.fill(-60);nA.fill(99);nT.fill(0);nR.fill(1);
@@ -244,15 +245,36 @@ class Follower{
   let mx=-1e18,mi=0;for(let i=0;i<=K;i++)if(nS[i]>mx){mx=nS[i];mi=i}
   for(let i=0;i<=K;i++)nS[i]=Math.max(nS[i]-mx,-60);
   Object.assign(this,{S:nS,A:nA,T:nT,R:nR});
-  if(mi!==this.at){const lead=-nS[this.at];if(mi>this.at?lead>P0.lead:lead>P0.leadBack){this.at=mi}}
+  if(mi!==this.at){const lead=-nS[this.at],far=mi>this.at&&steps[mi-1].b-(this.at?steps[this.at-1].b:0)>P0.near;this.wait=far?(this.wait||0)+dt:0;
+   /* 1小節より先へ飛ぶのは、似た小節との取り違えのことがあるので、しばらく確かめてから */
+   if(mi>this.at?lead>P0.lead&&(!far||this.wait>P0.hold||lead>P0.sure):lead>P0.leadBack){this.at=mi;this.wait=0}}else this.wait=0;
   return this.at}
 }
-const P0={ref: 0.117, min: 0.0003, lag: 3, th: 0.333, u: 0.682, g: 1.73, age: 9, min_age: 4, go: 1.387, skip: 3.726, tempo: 0.617, back: 9, lead: 0.294, leadBack: 5.243};
+const P0={ref: 0.117, min: 0.0003, lag: 3, th: 0.333, u: 0.682, g: 1.73, age: 9, min_age: 4, go: 1.387, skip: 3.726, tempo: 0.617, back: 9, lead: 0.294, leadBack: 5.243, near: 5, low: 52, lw: 0.3, hold: 2.4, sure: 8};
 const ear={N:8192,reset(){this.f=null},
- tick(){const now=performance.now(),dt=Math.min(.1,(now-this.last)/1000);this.last=now;if(!mic||mode!=='S'||demo||done||!steps.length)return;
+ tick(){const now=performance.now(),dt=Math.min(.1,(now-this.last)/1000);this.last=now;if(!mic)return;
+  /* 音が本当に届いているかを見る。まったくの0が続くときは、つなぎ直す */
+  this.an.getFloatTimeDomainData(this.td);let pk=0;for(let i=this.td.length-2048;i<this.td.length;i++){const v=Math.abs(this.td[i]);if(v>pk)pk=v}
+  this.lv=Math.max(pk,(this.lv||0)*(1-dt*4));$('lvl').firstChild.style.width=Math.max(0,Math.min(100,(20*Math.log10(this.lv+1e-9)+66)*1.8))+'%';
+  if(pk>1e-6){this.dead=0;if(this.bad){this.bad=false;say('聞いています。弾くと進みます')}}else if((this.dead+=dt)>1.5&&!this.busy){this.dead=0;this.fix()}
+  if(mode!=='S'||demo||done||!steps.length)return;
   if(!this.f)this.f=new Follower(steps.map(s=>({b:s.b,p:[...new Set(s.n.map(n=>n.p))]})),this.sr,this.N,cur);
   this.an.getFloatFrequencyData(this.db);for(let i=0;i<this.mag.length;i++)this.mag[i]=10**(this.db[i]/20)||0;
-  const at=this.f.push(this.mag,dt);if(at!==cur)moveTo(at)}};
+  const at=this.f.push(this.mag,dt);if(at!==cur)moveTo(at)},
+ /* マイクの音を解析につなぐ。iPhoneでは、マイクを始める前に作った音の装置だと音が届かないことがあるので、毎回新しく作る */
+ async open(st){this.shut();const c=this.ac=new (window.AudioContext||window.webkitAudioContext)();if(c.state!=='running')await Promise.race([c.resume().catch(()=>{}),new Promise(z=>setTimeout(z,900))]);
+  if(this.ac!==c)return;const an=c.createAnalyser(),z=c.createGain();an.fftSize=this.N;an.smoothingTimeConstant=0;an.minDecibels=-140;z.gain.value=0;this.src=c.createMediaStreamSource(st);this.src.connect(an).connect(z).connect(c.destination);
+  Object.assign(this,{an,sr:c.sampleRate,db:new Float32Array(an.frequencyBinCount),mag:new Float32Array(an.frequencyBinCount),td:new Float32Array(this.N),last:performance.now(),dead:0,lv:0});this.reset();clearInterval(this.iv);this.iv=setInterval(()=>this.tick(),20)},
+ shut(){clearInterval(this.iv);this.src?.disconnect();this.src=null;this.ac?.close().catch(()=>{});this.ac=null},
+ async fix(){this.busy=true;const m=mic;try{
+   if(this.ac.state!=='running')await Promise.race([this.ac.resume().catch(()=>{}),new Promise(z=>setTimeout(z,600))]);
+   if(++this.tries<=2&&mic===m){say('マイクをつなぎ直しています');
+    /* 1回目は装置だけ、2回目はマイクごと取り直す */
+    if(this.tries===2){session('play-and-record');const st=await navigator.mediaDevices.getUserMedia({audio:true});if(mic!==m){st.getTracks().forEach(t=>t.stop());return}m.getTracks().forEach(t=>{t.onended=null;t.stop()});mic=st;ends(st)}
+    await this.open(mic);this.bad=true}
+   else if(mic===m){this.bad=true;const t=m.getTracks()[0];say(`マイクの音が届いていません。アプリを一度閉じて開き直してください（${this.ac.state}・${t.readyState}${t.muted?'・muted':''}・${this.sr}）`)}
+  }catch(e){if(mic===m)say(`マイクをつなぎ直せませんでした（${e.name}）`)}finally{this.busy=false}}};
+const ends=st=>{st.getTracks()[0].onended=()=>{if(mic===st){micOff();say('マイクが切れました。もう一度押してください')}}};
 function moveTo(at){const now=performance.now();if(at>cur)for(let i=Math.max(cur,at-3);i<at;i++)for(const n of steps[i].n)press.set(n.h+n.p,{n,t0:now,t:now+(i===at-1?320:160)});
  else if(at)for(const n of steps[at-1].n)press.set(n.h+n.p,{n,t0:now,t:now+320});
  cur=at;if(cur>=steps.length){done=true;say('さいごまで弾けました。◀ や下のバーで戻れます');return label()}
@@ -263,13 +285,11 @@ async function micOn(){
  stopAll();say('マイクの許可を待っています');audio();session('play-and-record');
  try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
   if(mode!=='S'){st.getTracks().forEach(t=>t.stop());return}
-  mic=st;audio();const src=ac.createMediaStreamSource(st),an=ac.createAnalyser();an.fftSize=ear.N;an.smoothingTimeConstant=0;an.minDecibels=-140;src.connect(an);
-  ear.src=src;ear.last=performance.now();clearInterval(ear.iv);ear.iv=setInterval(()=>ear.tick(),20);ear.an=an;ear.sr=ac.sampleRate;ear.db=new Float32Array(an.frequencyBinCount);ear.mag=new Float32Array(an.frequencyBinCount);
-  st.getTracks()[0].onended=()=>{if(mic===st){micOff();say('マイクが切れました。もう一度押してください')}};
+  mic=st;ear.tries=0;ear.bad=false;ends(st);ac?.suspend().catch(()=>{});await ear.open(st);if(mic!==st)return;$('lvl').hidden=false;
   if(done)goBar(0);ear.reset();awake(true);say('聞いています。弾くと進みます')}
- catch(e){session('playback');if(mic){const m=mic;mic=null;m.getTracks().forEach(t=>t.stop())}say(({NotFoundError:'マイクが見つかりません',NotAllowedError:'マイクが許可されていません。許可した直後なら、もう一度押してください',NotReadableError:'ほかのアプリがマイクを使っています'}[e.name]||'マイクを始められませんでした')+`（${e.name}${e.name==='NotAllowedError'?'':'：'+String(e.message).slice(0,80)}）`)}
+ catch(e){ear.shut();session('playback');if(mic){const m=mic;mic=null;m.getTracks().forEach(t=>t.stop())}say(({NotFoundError:'マイクが見つかりません',NotAllowedError:'マイクが許可されていません。許可した直後なら、もう一度押してください',NotReadableError:'ほかのアプリがマイクを使っています'}[e.name]||'マイクを始められませんでした')+`（${e.name}${e.name==='NotAllowedError'?'':'：'+String(e.message).slice(0,80)}）`)}
  label()}
-function micOff(){if(!mic)return;const m=mic;mic=null;m.getTracks().forEach(t=>{t.onended=null;t.stop()});ear.src.disconnect();clearInterval(ear.iv);awake(false);if(ac)audio();say('');label()}
+function micOff(){if(!mic)return;const m=mic;mic=null;m.getTracks().forEach(t=>{t.onended=null;t.stop()});ear.shut();$('lvl').hidden=true;awake(false);if(ac)audio();say('');label()}
 function stopAll(){play=false;demo=false;clk=null;hush();awake(false);press.clear()}
 
 /* ---- 描画 ---- */
